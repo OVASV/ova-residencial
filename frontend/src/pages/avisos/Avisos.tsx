@@ -11,6 +11,7 @@ import {
   type CanalAviso,
   type FiltroDest,
   type Catalogo,
+  type AvisoCreado,
 } from "../../api/client";
 import Panel from "../../components/ui/Panel";
 import Button from "../../components/ui/Button";
@@ -86,6 +87,22 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
       {children}
     </button>
   );
+}
+
+// Texto de resultado con lo que realmente salió por cada canal.
+function resumenEnvio(r: AvisoCreado): string {
+  const partes: string[] = [];
+  if (r.emailResult && (r.canal === "email" || r.canal === "ambos")) partes.push(`correo: ${r.emailResult.sent} enviado(s)${r.emailResult.failed ? `, ${r.emailResult.failed} fallido(s)` : ""}`);
+  if (r.waResult && (r.canal === "whatsapp" || r.canal === "ambos")) {
+    partes.push(r.waResult.configured === false ? "WhatsApp: canal sin configurar"
+      : r.waResult.soportado === false ? "WhatsApp: este tipo de aviso no tiene plantilla"
+      : `WhatsApp: ${r.waResult.sent} enviado(s)${r.waResult.failed ? `, ${r.waResult.failed} fallido(s)` : ""}`);
+  }
+  if (r.waEcResult && (r.waEcResult.sent > 0 || r.waEcResult.failed > 0 || r.waEcResult.configured === false)) {
+    partes.push(r.waEcResult.configured === false ? "estado de cuenta por WhatsApp: canal sin configurar"
+      : `estado de cuenta por WhatsApp: ${r.waEcResult.sent} enviado(s)${r.waEcResult.failed ? `, ${r.waEcResult.failed} fallido(s) (revisa que la plantilla "estado_cuenta" esté aprobada)` : ""}`);
+  }
+  return `Aviso registrado para ${r.total_envios} destinatario(s)${partes.length ? " — " + partes.join(" · ") : ""}.`;
 }
 
 function NuevoAviso({ borrador, onUsed }: { borrador: { tipo: TipoAviso; asunto: string; mensaje: string; canal: CanalAviso } | null; onUsed: () => void }) {
@@ -193,7 +210,7 @@ function NuevoAviso({ borrador, onUsed }: { borrador: { tipo: TipoAviso; asunto:
       setMsg(
         borrador ? "Aviso guardado como borrador."
         : r.estado === "programado" ? `Aviso programado para ${formatDate(r.programado_at)}.`
-        : `Aviso registrado para ${r.total_envios} destinatario(s). El despacho por ${canal} se enviará al conectar el canal.`
+        : resumenEnvio(r)
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al registrar el aviso");
@@ -329,11 +346,16 @@ function NuevoAviso({ borrador, onUsed }: { borrador: { tipo: TipoAviso; asunto:
               </button>
             ))}
           </div>
-          {(canal === "email" || canal === "ambos") && (
-            <label className="mt-3 flex items-center gap-2 text-base cursor-pointer">
-              <input type="checkbox" checked={incluirEC} onChange={(e) => setIncluirEC(e.target.checked)} className="accent-sidebar-accent" />
-              Incluir estado de cuenta en el correo
-            </label>
+          <label className="mt-3 flex items-center gap-2 text-base cursor-pointer">
+            <input type="checkbox" checked={incluirEC} onChange={(e) => setIncluirEC(e.target.checked)} className="accent-sidebar-accent" />
+            {canal === "email" ? "Incluir estado de cuenta en el correo"
+              : canal === "whatsapp" ? "Incluir estado de cuenta (enlace al PDF)"
+              : "Incluir estado de cuenta (en el correo y como enlace al PDF por WhatsApp)"}
+          </label>
+          {incluirEC && canal !== "email" && (
+            <p className="mt-1 text-etiqueta text-black/45">
+              Por WhatsApp se envía en un segundo mensaje con el saldo y un enlace para ver o descargar el estado de cuenta en PDF.
+            </p>
           )}
         </Panel>
 
@@ -378,6 +400,12 @@ function NuevoAviso({ borrador, onUsed }: { borrador: { tipo: TipoAviso; asunto:
                 {aplicarVars(mensaje, primero)}
               </div>
               <div className="mt-1 text-right text-etiqueta text-black/40">{primero?.telefono ?? "—"}</div>
+              {incluirEC && (
+                <div className="mt-2 whitespace-pre-wrap rounded-lg rounded-tl-none bg-white p-2.5 text-base shadow-sm">
+                  {`Hola ${primero?.nombre ?? "{nombre}"}, le compartimos el estado de cuenta de su propiedad #${primero?.numero_propiedad ?? "—"} al ${new Date().toLocaleDateString("es-SV")}. Saldo a la fecha: ${primero ? formatCurrency(primero.saldo) : "$0.00"}. Puede consultarlo y descargarlo aquí: https://…/estado-cuenta.pdf
+Gracias.`}
+                </div>
+              )}
             </div>
           )}
           <p className="mt-3 text-etiqueta uppercase tracking-wide text-black/35">

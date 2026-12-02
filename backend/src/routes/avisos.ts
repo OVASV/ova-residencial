@@ -3,9 +3,10 @@ import type { Request, Response } from "express";
 import { prisma } from "../db/prisma.js";
 import { requireRole } from "../middleware/auth.js";
 import { sendBulkEmails, type EmailPayload } from "../utils/mailer.js";
-import { sendBulkWhatsAppTemplate } from "../utils/whatsapp.js";
+import { sendBulkWhatsAppTemplate, sendBulkWhatsAppEstadoCuenta, getWhatsappConfig, type DestinatarioEC } from "../utils/whatsapp.js";
 import { saldosPorUnidadDesde, calcularMora } from "../utils/saldos.js";
 import { generarEstadoCuentaHtml } from "../utils/estadoCuentaHtml.js";
+import { guardarEstadoCuentaPdf, limpiarEstadosCuentaAntiguos } from "../utils/estadoCuentaPdf.js";
 
 const router = Router();
 const puedeAvisar = requireRole("admin", "superadmin", "directiva");
@@ -21,6 +22,16 @@ function mesesMoraAprox(saldo: number, cuota: number): number {
 const TIPOS = ["recordatorio_pago", "aviso_mora", "mantenimiento", "reunion", "general"];
 const CANALES = ["whatsapp", "email", "ambos"];
 const FILTROS = ["todos", "pendientes", "atrasados", "unidad", "calle"];
+
+// URL pública del sitio (para armar enlaces absolutos que viajan por WhatsApp). Preferir
+// PUBLIC_BASE_URL; si no, se deduce de los headers del proxy (Azure envía X-Forwarded-*).
+function publicBaseUrl(req: Request): string {
+  const fija = process.env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "");
+  if (fija) return fija;
+  const proto = (req.header("x-forwarded-proto") ?? req.protocol).split(",")[0].trim();
+  const host = (req.header("x-forwarded-host") ?? req.get("host") ?? "").split(",")[0].trim();
+  return `${proto}://${host}`;
+}
 
 function complejoEscritura(req: Request, res: Response): string | null {
   if (!req.complejoId) {
@@ -294,6 +305,35 @@ router.post("/", puedeAvisar, async (req, res) => {
     );
   }
 
+  // Estado de cuenta por WhatsApp: enlace a un PDF, en un segundo mensaje (plantilla "estado_cuenta").
+  // Va aparte del aviso porque las plantillas de WhatsApp tienen texto fijo y no admiten adjuntar tablas.
+  let waEcResult = { sent: 0, failed: 0, configured: true };
+  if (estado === "enviado" && incluir_estado_cuenta && (canal === "whatsapp" || canal === "ambos")) {
+    const conTel = destinatarios.filter((d: Destinatario) => d.telefono);
+    if (await getWhatsappConfig(idc)) {
+      limpiarEstadosCuentaAntiguos();
+      const base = publicBaseUrl(req);
+      const items: DestinatarioEC[] = [];
+      let fallosPdf = 0;
+      for (let i = 0; i < conTel.length; i += 10) {
+        await Promise.all(conTel.slice(i, i + 10).map(async (d: Destinatario) => {
+          try {
+            const g = await guardarEstadoCuentaPdf(d.id_unidad);
+            if (!g) { fallosPdf++; return; }
+            items.push({ nombre: d.nombre, telefono: d.telefono, numero_propiedad: d.numero_propiedad, saldo: g.saldo, url: base + g.url });
+          } catch (e) {
+            fallosPdf++;
+            console.error("[avisos] no se pudo generar el estado de cuenta PDF de", d.id_unidad, e);
+          }
+        }));
+      }
+      const r = await sendBulkWhatsAppEstadoCuenta(idc, items);
+      waEcResult = { sent: r.sent, failed: r.failed + fallosPdf, configured: r.configured };
+    } else {
+      waEcResult = { sent: 0, failed: 0, configured: false };
+    }
+  }
+
   // Contadores combinados
   if (estado === "enviado") {
     await prisma.avisos.update({
@@ -305,7 +345,7 @@ router.post("/", puedeAvisar, async (req, res) => {
     });
   }
 
-  res.status(201).json({ ...aviso, destinatarios, emailResult, waResult });
+  res.status(201).json({ ...aviso, destinatarios, emailResult, waResult, waEcResult });
 });
 
 export default router;

@@ -61,11 +61,12 @@ export const PLANTILLAS_WA: Record<string, PlantillaWA> = {
   },
 };
 
-async function enviarPlantilla(
+async function enviarPlantillaGenerica(
   cfg: WhatsappConfig,
   to: string,
-  plantilla: PlantillaWA,
-  d: DestinatarioWA
+  template: string,
+  idioma: string,
+  params: string[]
 ): Promise<{ ok: boolean; error?: string }> {
   const url = `https://graph.facebook.com/${cfg.api_version}/${cfg.phone_number_id}/messages`;
   const body = {
@@ -73,12 +74,12 @@ async function enviarPlantilla(
     to,
     type: "template",
     template: {
-      name: plantilla.template,
-      language: { code: plantilla.idioma },
+      name: template,
+      language: { code: idioma },
       components: [
         {
           type: "body",
-          parameters: plantilla.params(d).map((text) => ({ type: "text", text })),
+          parameters: params.map((text) => ({ type: "text", text })),
         },
       ],
     },
@@ -97,6 +98,15 @@ async function enviarPlantilla(
   } catch (err: any) {
     return { ok: false, error: err?.message ?? "error de red" };
   }
+}
+
+async function enviarPlantilla(
+  cfg: WhatsappConfig,
+  to: string,
+  plantilla: PlantillaWA,
+  d: DestinatarioWA
+): Promise<{ ok: boolean; error?: string }> {
+  return enviarPlantillaGenerica(cfg, to, plantilla.template, plantilla.idioma, plantilla.params(d));
 }
 
 // Despacha una plantilla a todos los destinatarios con teléfono. Secuencial para
@@ -128,4 +138,54 @@ export async function sendBulkWhatsAppTemplate(
     else { failed++; console.warn(`[whatsapp] fallo a ${to}:`, r.error); }
   }
   return { sent, failed, configured: true, soportado: true };
+}
+
+/* ----------------------- Estado de cuenta por WhatsApp ----------------------- */
+
+// Plantilla que debe existir APROBADA en WhatsApp Manager (categoría Utilidad, idioma es):
+//
+//   Hola {{1}}, le compartimos el estado de cuenta de su propiedad #{{2}} al {{3}}.
+//   Saldo a la fecha: {{4}}. Puede consultarlo y descargarlo aquí: {{5}}
+//   Gracias.
+//
+// El enlace ({{5}}) apunta a un PDF del estado de cuenta con la información al momento del envío.
+export const PLANTILLA_ESTADO_CUENTA = { template: "estado_cuenta", idioma: "es" };
+
+export interface DestinatarioEC {
+  nombre: string;
+  telefono: string | null;
+  numero_propiedad: string | null;
+  saldo: number;
+  url: string; // URL pública absoluta del PDF
+}
+
+const fechaCorta = () =>
+  new Date().toLocaleDateString("es-SV", { timeZone: "America/El_Salvador", day: "2-digit", month: "2-digit", year: "numeric" });
+
+export async function sendBulkWhatsAppEstadoCuenta(
+  idComplejo: string,
+  destinatarios: DestinatarioEC[]
+): Promise<{ sent: number; failed: number; configured: boolean }> {
+  const cfg = await getWhatsappConfig(idComplejo);
+  if (!cfg) {
+    console.warn("[whatsapp] sin config activa para complejo", idComplejo, "— se omiten", destinatarios.length, "estados de cuenta");
+    return { sent: 0, failed: 0, configured: false };
+  }
+  const fecha = fechaCorta();
+  let sent = 0;
+  let failed = 0;
+  for (const d of destinatarios) {
+    const to = normalizePhone(d.telefono);
+    if (!to) { failed++; continue; }
+    const r = await enviarPlantillaGenerica(cfg, to, PLANTILLA_ESTADO_CUENTA.template, PLANTILLA_ESTADO_CUENTA.idioma, [
+      d.nombre,
+      d.numero_propiedad ?? "—",
+      fecha,
+      fmt(d.saldo),
+      d.url,
+    ]);
+    if (r.ok) sent++;
+    else { failed++; console.warn(`[whatsapp] estado de cuenta fallo a ${to}:`, r.error); }
+  }
+  return { sent, failed, configured: true };
 }

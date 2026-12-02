@@ -5,6 +5,7 @@ import Panel from "../../components/ui/Panel";
 import MonoAmount from "../../components/ui/MonoAmount";
 import { formatDate } from "../../utils/formatters";
 import { inputCls } from "../../components/ui/form";
+import { useAuth } from "../../stores/authStore";
 
 const MESES = [
   { v: "1", l: "Enero" }, { v: "2", l: "Febrero" }, { v: "3", l: "Marzo" },
@@ -16,6 +17,9 @@ const MESES = [
 const HOY = new Date();
 
 export default function Recibos() {
+  // Directiva solo consulta e imprime; enviar por correo/WhatsApp es solo del staff operativo.
+  const rol = useAuth((s) => s.user?.rol);
+  const puedeEnviar = rol === "admin" || rol === "superadmin";
   const [recibos, setRecibos] = useState<ReciboItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
@@ -203,7 +207,7 @@ export default function Recibos() {
                         >
                           <IconPrinter size={15} />
                         </button>
-                        {r.email ? (
+                        {puedeEnviar && (r.email ? (
                           <button
                             onClick={() => enviarEmail(r)}
                             disabled={enviando === r.id}
@@ -216,8 +220,8 @@ export default function Recibos() {
                           <span title="Sin correo registrado" className="cursor-not-allowed p-1 text-black/15">
                             <IconMail size={15} />
                           </span>
-                        )}
-                        {r.telefono ? (
+                        ))}
+                        {puedeEnviar && (r.telefono ? (
                           <button
                             onClick={() => waRecibo(r)}
                             disabled={enviando === r.id}
@@ -230,7 +234,7 @@ export default function Recibos() {
                           <span title="Sin teléfono registrado" className="cursor-not-allowed p-1 text-black/15">
                             <IconBrandWhatsapp size={15} />
                           </span>
-                        )}
+                        ))}
                       </div>
                     </td>
                   </tr>

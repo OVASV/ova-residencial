@@ -843,7 +843,10 @@ export const getDestinatarios = (filtro: FiltroDest, idUnidad?: string, calle?: 
     `/avisos/destinatarios?filtro=${filtro}${idUnidad ? `&id_unidad=${encodeURIComponent(idUnidad)}` : ""}${calle ? `&calle=${encodeURIComponent(calle)}` : ""}`
   );
 export const getAvisos = () => apiGet<AvisosHistorial>("/avisos");
-export const createAviso = (payload: NuevoAvisoPayload) => apiPost<AvisoResumen>("/avisos", payload);
+// Resultado del despacho que devuelve POST /avisos (conteos por canal).
+export interface ResultadoEnvio { sent: number; failed: number; configured?: boolean }
+export type AvisoCreado = AvisoResumen & { emailResult?: ResultadoEnvio; waResult?: ResultadoEnvio & { soportado?: boolean }; waEcResult?: ResultadoEnvio };
+export const createAviso = (payload: NuevoAvisoPayload) => apiPost<AvisoCreado>("/avisos", payload);
 
 // ---- Gastos y presupuesto (Sprint 5) ----
 export type CategoriaGasto =

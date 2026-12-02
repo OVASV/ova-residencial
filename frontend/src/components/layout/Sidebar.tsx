@@ -35,7 +35,7 @@ const NAV_ADMIN: NavItem[] = [
   { to: "/residentes", label: "Unidades", icon: IconUsers, end: true, roles: ["superadmin", "admin", "lectura"] },
   { to: "/residentes/mapa", label: "Mapa", icon: IconMap2, roles: ["superadmin", "admin", "lectura", "directiva"] },
   { to: "/pagos", label: "Pagos", icon: IconCash, end: true, roles: ["superadmin", "admin", "lectura"] },
-  { to: "/pagos/recibos", label: "Recibos", icon: IconReceipt, roles: ["superadmin", "admin", "lectura"] },
+  { to: "/pagos/recibos", label: "Recibos", icon: IconReceipt, roles: ["superadmin", "admin", "lectura", "directiva"] },
   { to: "/pagos/traslados", label: "Especiales", icon: IconTransfer, roles: ["superadmin", "admin", "lectura"] },
   { to: "/cobranza", label: "Cobranza", icon: IconPhoneCall, roles: ["superadmin", "admin", "lectura", "directiva"] },
   { to: "/gastos", label: "Gastos", icon: IconReceipt2, roles: ["superadmin", "admin", "lectura", "directiva"] },
