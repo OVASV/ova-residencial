@@ -354,7 +354,7 @@ function NuevoAviso({ borrador, onUsed }: { borrador: { tipo: TipoAviso; asunto:
           </label>
           {incluirEC && canal !== "email" && (
             <p className="mt-1 text-etiqueta text-black/45">
-              Por WhatsApp se envía en un segundo mensaje con el saldo y un enlace para ver o descargar el estado de cuenta en PDF.
+              Por WhatsApp se envía solo el mensaje del estado de cuenta (saldo y enlace al PDF); el texto del aviso no se envía por este canal.
             </p>
           )}
         </Panel>
@@ -396,16 +396,17 @@ function NuevoAviso({ borrador, onUsed }: { borrador: { tipo: TipoAviso; asunto:
             </div>
           ) : (
             <div className="rounded-lg bg-[#e6f5e9] p-3">
-              <div className="whitespace-pre-wrap rounded-lg rounded-tl-none bg-white p-2.5 text-base shadow-sm">
-                {aplicarVars(mensaje, primero)}
-              </div>
-              <div className="mt-1 text-right text-etiqueta text-black/40">{primero?.telefono ?? "—"}</div>
-              {incluirEC && (
-                <div className="mt-2 whitespace-pre-wrap rounded-lg rounded-tl-none bg-white p-2.5 text-base shadow-sm">
+              {!incluirEC ? (
+                <div className="whitespace-pre-wrap rounded-lg rounded-tl-none bg-white p-2.5 text-base shadow-sm">
+                  {aplicarVars(mensaje, primero)}
+                </div>
+              ) : (
+                <div className="whitespace-pre-wrap rounded-lg rounded-tl-none bg-white p-2.5 text-base shadow-sm">
                   {`Hola ${primero?.nombre ?? "{nombre}"}, le compartimos el estado de cuenta de su propiedad #${primero?.numero_propiedad ?? "—"} al ${new Date().toLocaleDateString("es-SV")}. Saldo a la fecha: ${primero ? formatCurrency(primero.saldo) : "$0.00"}. Puede consultarlo y descargarlo aquí: https://…/estado-cuenta.pdf
 Gracias.`}
                 </div>
               )}
+              <div className="mt-1 text-right text-etiqueta text-black/40">{primero?.telefono ?? "—"}</div>
             </div>
           )}
           <p className="mt-3 text-etiqueta uppercase tracking-wide text-black/35">

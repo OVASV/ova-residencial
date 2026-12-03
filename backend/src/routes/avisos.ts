@@ -289,8 +289,9 @@ router.post("/", puedeAvisar, async (req, res) => {
   }
 
   // Despacho por WhatsApp (Cloud API con plantilla aprobada)
+  // Si se incluye el estado de cuenta, por WhatsApp solo sale ese mensaje (ver abajo), no el del tipo de aviso.
   let waResult = { sent: 0, failed: 0, configured: true, soportado: true };
-  if (estado === "enviado" && (canal === "whatsapp" || canal === "ambos")) {
+  if (estado === "enviado" && !incluir_estado_cuenta && (canal === "whatsapp" || canal === "ambos")) {
     const conTel = destinatarios.filter((d: Destinatario) => d.telefono);
     waResult = await sendBulkWhatsAppTemplate(
       idc,
@@ -305,8 +306,8 @@ router.post("/", puedeAvisar, async (req, res) => {
     );
   }
 
-  // Estado de cuenta por WhatsApp: enlace a un PDF, en un segundo mensaje (plantilla "estado_cuenta").
-  // Va aparte del aviso porque las plantillas de WhatsApp tienen texto fijo y no admiten adjuntar tablas.
+  // Estado de cuenta por WhatsApp: enlace a un PDF (plantilla "estado_cuenta"), en lugar del aviso.
+  // Usa plantilla propia porque las plantillas de WhatsApp tienen texto fijo y no admiten adjuntar tablas.
   let waEcResult = { sent: 0, failed: 0, configured: true };
   if (estado === "enviado" && incluir_estado_cuenta && (canal === "whatsapp" || canal === "ambos")) {
     const conTel = destinatarios.filter((d: Destinatario) => d.telefono);
@@ -340,12 +341,12 @@ router.post("/", puedeAvisar, async (req, res) => {
       where: { id: aviso.id },
       data: {
         total_envios: destinatarios.length,
-        total_entregados: emailResult.sent + waResult.sent,
+        total_entregados: emailResult.sent + waResult.sent + waEcResult.sent,
       },
     });
   }
 
-  res.status(201).json({ ...aviso, destinatarios, emailResult, waResult, waEcResult });
+  res.status(201).json({ ...aviso, destinatarios, emailResult, waResult: incluir_estado_cuenta ? undefined : waResult, waEcResult });
 });
 
 export default router;
