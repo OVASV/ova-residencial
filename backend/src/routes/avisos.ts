@@ -206,6 +206,9 @@ router.post("/", puedeAvisar, async (req, res) => {
   if (!FILTROS.includes(filtro)) return res.status(400).json({ message: "filtro inválido" });
   if (!mensaje?.trim()) return res.status(400).json({ message: "mensaje es requerido" });
 
+  // El estado de cuenta solo aplica a avisos de cobro.
+  const conEC = Boolean(incluir_estado_cuenta) && (tipo === "recordatorio_pago" || tipo === "aviso_mora");
+
   const complejo = await prisma.complejos.findUnique({ where: { id: idc }, select: { nombre: true } });
   const complejoNombre = complejo?.nombre ?? "Residencial";
 
@@ -246,7 +249,7 @@ router.post("/", puedeAvisar, async (req, res) => {
 
     // Pre-generate estado de cuenta HTML per unit if requested
     const ecCache = new Map<string, string>();
-    if (incluir_estado_cuenta) {
+    if (conEC) {
       const unitIds = [...new Set(conEmail.map((d: Destinatario) => d.id_unidad))];
       await Promise.all(unitIds.map(async (uid) => {
         const ec = await generarEstadoCuentaHtml(uid);
@@ -291,7 +294,7 @@ router.post("/", puedeAvisar, async (req, res) => {
   // Despacho por WhatsApp (Cloud API con plantilla aprobada)
   // Si se incluye el estado de cuenta, por WhatsApp solo sale ese mensaje (ver abajo), no el del tipo de aviso.
   let waResult = { sent: 0, failed: 0, configured: true, soportado: true };
-  if (estado === "enviado" && !incluir_estado_cuenta && (canal === "whatsapp" || canal === "ambos")) {
+  if (estado === "enviado" && !conEC && (canal === "whatsapp" || canal === "ambos")) {
     const conTel = destinatarios.filter((d: Destinatario) => d.telefono);
     waResult = await sendBulkWhatsAppTemplate(
       idc,
@@ -309,7 +312,7 @@ router.post("/", puedeAvisar, async (req, res) => {
   // Estado de cuenta por WhatsApp: enlace a un PDF (plantilla "estado_cuenta"), en lugar del aviso.
   // Usa plantilla propia porque las plantillas de WhatsApp tienen texto fijo y no admiten adjuntar tablas.
   let waEcResult = { sent: 0, failed: 0, configured: true };
-  if (estado === "enviado" && incluir_estado_cuenta && (canal === "whatsapp" || canal === "ambos")) {
+  if (estado === "enviado" && conEC && (canal === "whatsapp" || canal === "ambos")) {
     const conTel = destinatarios.filter((d: Destinatario) => d.telefono);
     if (await getWhatsappConfig(idc)) {
       limpiarEstadosCuentaAntiguos();
@@ -346,7 +349,7 @@ router.post("/", puedeAvisar, async (req, res) => {
     });
   }
 
-  res.status(201).json({ ...aviso, destinatarios, emailResult, waResult: incluir_estado_cuenta ? undefined : waResult, waEcResult });
+  res.status(201).json({ ...aviso, destinatarios, emailResult, waResult: conEC ? undefined : waResult, waEcResult });
 });
 
 export default router;

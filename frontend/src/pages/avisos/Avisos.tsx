@@ -132,6 +132,11 @@ function NuevoAviso({ borrador, onUsed }: { borrador: { tipo: TipoAviso; asunto:
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [incluirEC, setIncluirEC] = useState(false);
+  // El estado de cuenta solo aplica a avisos de cobro; en los demás se desmarca y se bloquea.
+  const permiteEC = tipo === "recordatorio_pago" || tipo === "aviso_mora";
+  useEffect(() => {
+    if (!permiteEC) setIncluirEC(false);
+  }, [permiteEC]);
 
   useEffect(() => {
     getCalles().then((c) => setCalles(c.filter((x) => x.activo))).catch(() => {});
@@ -346,12 +351,17 @@ function NuevoAviso({ borrador, onUsed }: { borrador: { tipo: TipoAviso; asunto:
               </button>
             ))}
           </div>
-          <label className="mt-3 flex items-center gap-2 text-base cursor-pointer">
-            <input type="checkbox" checked={incluirEC} onChange={(e) => setIncluirEC(e.target.checked)} className="accent-sidebar-accent" />
+          <label className={`mt-3 flex items-center gap-2 text-base ${permiteEC ? "cursor-pointer" : "cursor-not-allowed text-black/35"}`}>
+            <input type="checkbox" checked={incluirEC} disabled={!permiteEC} onChange={(e) => setIncluirEC(e.target.checked)} className="accent-sidebar-accent" />
             {canal === "email" ? "Incluir estado de cuenta en el correo"
               : canal === "whatsapp" ? "Incluir estado de cuenta (enlace al PDF)"
               : "Incluir estado de cuenta (en el correo y como enlace al PDF por WhatsApp)"}
           </label>
+          {!permiteEC && (
+            <p className="mt-1 text-etiqueta text-black/45">
+              El estado de cuenta solo se puede incluir en recordatorio de pago y aviso de mora.
+            </p>
+          )}
           {incluirEC && canal !== "email" && (
             <p className="mt-1 text-etiqueta text-black/45">
               Por WhatsApp se envía solo el mensaje del estado de cuenta (saldo y enlace al PDF); el texto del aviso no se envía por este canal.
