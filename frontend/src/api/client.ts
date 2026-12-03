@@ -628,7 +628,10 @@ export interface AnalisisFlujo {
   flujo_neto_anterior: number;
   variacion: number;
   resumen: string;
-  puntos: { tono: "pos" | "neg" | "info"; titulo: string; texto: string }[];
+  puntos: {
+    tono: "pos" | "neg" | "info"; titulo: string; texto: string;
+    destacado?: boolean; detalle?: { concepto: string; monto: number }[];
+  }[];
 }
 export const getAnalisisFlujo = (periodo?: string) =>
   apiGet<AnalisisFlujo>(`/dashboard/analisis${periodo ? `?periodo=${periodo}` : ""}`);

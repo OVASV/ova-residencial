@@ -405,12 +405,24 @@ function AnalisisFlujoPanel({ a }: { a: AnalisisFlujo | null }) {
       </div>
       <ul className="space-y-2">
         {a.puntos.map((p, i) => (
-          <li key={i} className="flex gap-2">
+          <li key={i} className={`flex gap-2 ${p.destacado ? "rounded-md border border-estado-pendiente/40 bg-estado-pendiente/8 p-2" : ""}`}>
             <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${color[p.tono]}`} />
-            <p className="text-base leading-snug text-black/60">
-              <span className="font-semibold text-ink">{p.titulo}. </span>
-              {p.texto}
-            </p>
+            <div className="min-w-0 flex-1">
+              <p className="text-base leading-snug text-black/60">
+                <span className="font-semibold text-ink">{p.titulo}. </span>
+                {p.texto}
+              </p>
+              {p.detalle && p.detalle.length > 0 && (
+                <ul className="mt-1.5 space-y-0.5 border-t border-black/10 pt-1.5">
+                  {p.detalle.map((d, j) => (
+                    <li key={j} className="flex justify-between gap-3 text-etiqueta text-black/60">
+                      <span className="min-w-0 break-words">{d.concepto}</span>
+                      <span className="shrink-0 font-mono font-semibold text-ink">{formatCurrency(d.monto)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </li>
         ))}
       </ul>

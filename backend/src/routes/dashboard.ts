@@ -275,7 +275,10 @@ router.get("/analisis", async (req, res) => {
   const delta = r2(netoAct - netoPrev);
   const pctVar = (a: number, b: number) => (b !== 0 ? Math.round(((a - b) / Math.abs(b)) * 100) : null);
 
-  type Punto = { tono: "pos" | "neg" | "info"; titulo: string; texto: string };
+  type Punto = {
+    tono: "pos" | "neg" | "info"; titulo: string; texto: string;
+    destacado?: boolean; detalle?: { concepto: string; monto: number }[];
+  };
   const puntos: Punto[] = [];
 
   // 1) Cobros
@@ -322,9 +325,43 @@ router.get("/analisis", async (req, res) => {
     puntos.push({ tono: dGas > 0.01 ? "neg" : dGas < -0.01 ? "pos" : "info", titulo: "Gastos", texto: t });
   }
 
+  // Gastos extraordinarios: item propio con el detalle de cada gasto y su peso en la variación
+  const esExtra = (c: string) => c.toLowerCase() === "extraordinario";
+  const detalleExtra = gastos
+    .filter((g) => g.fecha >= ini && esExtra(g.categoria))
+    .map((g) => ({ concepto: g.descripcion, monto: r2(g.monto.toNumber()) }))
+    .sort((a, b) => b.monto - a.monto);
+  const sumaCat = (m: Map<string, number>) => r2([...m].reduce((s, [c, v]) => s + (esExtra(c) ? v : 0), 0));
+  const extAct = sumaCat(catAct);
+  const extPrev = sumaCat(catPrev);
+  const dExt = r2(extAct - extPrev);
+  let textoExt: string;
+  if (detalleExtra.length === 0) {
+    textoExt = `No hubo gastos extraordinarios en ${mesActual}.` +
+      (extPrev > 0 ? ` En ${mesPrev} fueron ${$(extPrev)}.` : "");
+  } else {
+    textoExt = `${$(extAct)} en ${detalleExtra.length} ${detalleExtra.length === 1 ? "gasto" : "gastos"}` +
+      (gasAct > 0 ? `, el ${Math.round((extAct / gasAct) * 100)}% de los gastos del mes` : "") +
+      (extPrev > 0 ? ` (${mesPrev}: ${$(extPrev)}).` : ` (en ${mesPrev} no hubo).`);
+    if (dGas > 0.01 && dExt > 0.01) {
+      textoExt += dExt >= dGas
+        ? ` Por sí solos explican todo el aumento de gastos (${$(dGas)}).`
+        : ` Explican ${$(dExt)} de los ${$(dGas)} que subieron los gastos.`;
+    }
+    textoExt += ` Sin ellos, los gastos habrían sido ${$(r2(gasAct - extAct))}.`;
+  }
+  puntos.push({
+    tono: detalleExtra.length > 0 ? "neg" : extPrev > 0 ? "pos" : "info",
+    titulo: "Gastos extraordinarios",
+    texto: textoExt,
+    destacado: true,
+    detalle: detalleExtra,
+  });
+
   // 4) Gastos fuera de lo habitual (no recurrentes): categoría >150% de su promedio de 6 meses, o gasto único grande
   const extra: string[] = [];
   for (const [c, a] of catAct) {
+    if (esExtra(c)) continue; // ya tienen su propio item
     const prom = (cat6.get(c) ?? 0) / 6;
     if (a >= 50 && (prom === 0 || a > prom * 1.5)) {
       extra.push(prom === 0 ? `${c} (${$(a)}, sin gasto en los meses previos)` : `${c} (${$(a)} vs promedio de ${$(prom)})`);
