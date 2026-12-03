@@ -185,6 +185,190 @@ router.get("/resumen", async (req, res) => {
   });
 });
 
+// GET /dashboard/analisis?periodo=YYYY-MM — análisis descriptivo del flujo de caja del mes:
+// por qué subió o bajó frente al mes anterior (cobros, mora, gastos por categoría, extraordinarios).
+router.get("/analisis", async (req, res) => {
+  const periodoParam = (req.query.periodo as string) || new Date().toISOString().slice(0, 7);
+  const ini = periodoToDate(periodoParam);
+  if (!ini) return res.status(400).json({ message: "periodo inválido (use YYYY-MM)" });
+  const complejoFiltro = req.complejoId ? { id_complejo: req.complejoId } : {};
+
+  const fin = new Date(Date.UTC(ini.getUTCFullYear(), ini.getUTCMonth() + 1, 1));
+  const prevIni = new Date(Date.UTC(ini.getUTCFullYear(), ini.getUTCMonth() - 1, 1));
+  const desde6 = new Date(Date.UTC(ini.getUTCFullYear(), ini.getUTCMonth() - 6, 1));
+  const prevKey = prevIni.toISOString().slice(0, 7);
+  const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+  const nombreMes = (d: Date) => MESES[d.getUTCMonth()];
+  const mesActual = nombreMes(ini);
+  const mesPrev = nombreMes(prevIni);
+  const $ = (n: number) => "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const [pagos, gastos, cargos2, cargosHasta, pagosHasta, presAgg] = await Promise.all([
+    prisma.pagos.findMany({
+      where: { ...complejoFiltro, estado: { not: "anulado" }, fecha_pago: { gte: prevIni, lt: fin } },
+      select: { id_unidad: true, monto_total: true, fecha_pago: true },
+    }),
+    prisma.gastos.findMany({
+      where: { ...complejoFiltro, fecha: { gte: desde6, lt: fin } },
+      select: { fecha: true, monto: true, categoria: true, descripcion: true },
+    }),
+    prisma.cargos.findMany({
+      where: { ...complejoFiltro, estado: { not: "anulado" }, periodo_mes: { gte: prevIni, lt: fin } },
+      select: { periodo_mes: true, monto: true },
+    }),
+    prisma.cargos.findMany({ where: { ...complejoFiltro, estado: { not: "anulado" }, periodo_mes: { lt: fin } }, select: { id_unidad: true, monto: true } }),
+    prisma.pagos.findMany({ where: { ...complejoFiltro, estado: { not: "anulado" }, fecha_pago: { lt: fin } }, select: { id_unidad: true, monto_total: true } }),
+    prisma.presupuestos.aggregate({ where: { ...complejoFiltro, periodo: periodoParam }, _sum: { monto: true } }),
+  ]);
+
+  // Ingresos (pagos) por mes
+  let ingAct = 0, ingPrev = 0;
+  const pagaronAct = new Set<string>(), pagaronPrev = new Set<string>();
+  for (const p of pagos) {
+    const m = p.monto_total.toNumber();
+    if (p.fecha_pago >= ini) { ingAct += m; pagaronAct.add(p.id_unidad); }
+    else { ingPrev += m; pagaronPrev.add(p.id_unidad); }
+  }
+  ingAct = r2(ingAct); ingPrev = r2(ingPrev);
+
+  // Facturación del mes y eficiencia
+  let factAct = 0, factPrev = 0;
+  for (const c of cargos2) {
+    if (c.periodo_mes >= ini) factAct += c.monto.toNumber(); else factPrev += c.monto.toNumber();
+  }
+  factAct = r2(factAct); factPrev = r2(factPrev);
+  const efiAct = factAct > 0 ? Math.round((ingAct / factAct) * 100) : null;
+  const efiPrev = factPrev > 0 ? Math.round((ingPrev / factPrev) * 100) : null;
+
+  // Gastos: totales y por categoría (mes, mes anterior, promedio de los 6 meses previos)
+  let gasAct = 0, gasPrev = 0;
+  const catAct = new Map<string, number>(), catPrev = new Map<string, number>(), cat6 = new Map<string, number>();
+  let mayor: { descripcion: string; categoria: string; monto: number } | null = null;
+  for (const g of gastos) {
+    const m = g.monto.toNumber();
+    if (g.fecha >= ini) {
+      gasAct += m; catAct.set(g.categoria, (catAct.get(g.categoria) ?? 0) + m);
+      if (m > 0 && (!mayor || m > mayor.monto)) mayor = { descripcion: g.descripcion, categoria: g.categoria, monto: m };
+    } else {
+      if (g.fecha >= prevIni) { gasPrev += m; catPrev.set(g.categoria, (catPrev.get(g.categoria) ?? 0) + m); }
+      cat6.set(g.categoria, (cat6.get(g.categoria) ?? 0) + m);
+    }
+  }
+  gasAct = r2(gasAct); gasPrev = r2(gasPrev);
+  const presupuesto = r2(presAgg._sum.monto?.toNumber() ?? 0);
+
+  // Mora al cierre del mes: unidades con saldo > 0 y cuántas no pagaron nada este mes
+  const saldos = saldosPorUnidadDesde(
+    cargosHasta.map((c) => ({ id_unidad: c.id_unidad, monto: c.monto.toNumber() })),
+    pagosHasta.map((p) => ({ id_unidad: p.id_unidad, monto: p.monto_total.toNumber() }))
+  );
+  let moraTotal = 0, morosas = 0, morosasSinPago = 0, moraSinPago = 0;
+  for (const [id, s] of saldos) {
+    if (s <= 0.001) continue;
+    moraTotal += s; morosas++;
+    if (!pagaronAct.has(id)) { morosasSinPago++; moraSinPago += s; }
+  }
+  moraTotal = r2(moraTotal); moraSinPago = r2(moraSinPago);
+
+  const netoAct = r2(ingAct - gasAct);
+  const netoPrev = r2(ingPrev - gasPrev);
+  const delta = r2(netoAct - netoPrev);
+  const pctVar = (a: number, b: number) => (b !== 0 ? Math.round(((a - b) / Math.abs(b)) * 100) : null);
+
+  type Punto = { tono: "pos" | "neg" | "info"; titulo: string; texto: string };
+  const puntos: Punto[] = [];
+
+  // 1) Cobros
+  const dIng = r2(ingAct - ingPrev);
+  if (ingPrev === 0 && ingAct === 0) {
+    puntos.push({ tono: "info", titulo: "Cobros", texto: `No se registraron cobros en ${mesActual} ni en ${mesPrev}.` });
+  } else {
+    const pv = pctVar(ingAct, ingPrev);
+    let t = Math.abs(dIng) < 0.01
+      ? `Los cobros se mantuvieron en ${$(ingAct)}, igual que en ${mesPrev}.`
+      : `Los cobros ${dIng > 0 ? "subieron" : "bajaron"} ${$(dIng)}${pv !== null ? ` (${Math.abs(pv)}%)` : ""}: ${$(ingAct)} en ${mesActual} vs ${$(ingPrev)} en ${mesPrev}.`;
+    t += ` Pagaron ${pagaronAct.size} propiedades (${pagaronPrev.size} el mes anterior).`;
+    if (efiAct !== null) t += ` Se cobró el ${efiAct}% de lo facturado del mes${efiPrev !== null ? ` (${efiPrev}% antes)` : ""}.`;
+    puntos.push({ tono: dIng > 0.01 ? "pos" : dIng < -0.01 ? "neg" : "info", titulo: "Cobros", texto: t });
+  }
+
+  // 2) Falta de pago
+  if (morosas > 0) {
+    puntos.push({
+      tono: morosasSinPago > 0 ? "neg" : "info",
+      titulo: "Falta de pago",
+      texto: `Al cierre quedan ${morosas} propiedades con saldo pendiente por ${$(moraTotal)}.` +
+        (morosasSinPago > 0 ? ` ${morosasSinPago} de ellas no registraron ningún pago en ${mesActual} (${$(moraSinPago)}).` : ""),
+    });
+  }
+
+  // 3) Gastos por categoría
+  const dGas = r2(gasAct - gasPrev);
+  const cats = new Set([...catAct.keys(), ...catPrev.keys()]);
+  const movers = [...cats]
+    .map((c) => ({ c, d: r2((catAct.get(c) ?? 0) - (catPrev.get(c) ?? 0)), a: catAct.get(c) ?? 0, p: catPrev.get(c) ?? 0 }))
+    .filter((x) => Math.abs(x.d) >= Math.max(25, Math.abs(dGas) * 0.15))
+    .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
+    .slice(0, 3);
+  if (gasAct === 0 && gasPrev === 0) {
+    puntos.push({ tono: "info", titulo: "Gastos", texto: `No hay gastos registrados en ${mesActual} ni en ${mesPrev}.` });
+  } else {
+    let t = Math.abs(dGas) < 0.01
+      ? `Los gastos fueron iguales a los de ${mesPrev} (${$(gasAct)}).`
+      : `Los gastos ${dGas > 0 ? "subieron" : "bajaron"} ${$(dGas)}: ${$(gasAct)} en ${mesActual} vs ${$(gasPrev)} en ${mesPrev}.`;
+    if (movers.length) {
+      t += " Lo que más cambió: " + movers.map((x) => `${x.c} ${x.d > 0 ? "+" : "−"}${$(x.d)}`).join(", ") + ".";
+    }
+    puntos.push({ tono: dGas > 0.01 ? "neg" : dGas < -0.01 ? "pos" : "info", titulo: "Gastos", texto: t });
+  }
+
+  // 4) Gastos fuera de lo habitual (no recurrentes): categoría >150% de su promedio de 6 meses, o gasto único grande
+  const extra: string[] = [];
+  for (const [c, a] of catAct) {
+    const prom = (cat6.get(c) ?? 0) / 6;
+    if (a >= 50 && (prom === 0 || a > prom * 1.5)) {
+      extra.push(prom === 0 ? `${c} (${$(a)}, sin gasto en los meses previos)` : `${c} (${$(a)} vs promedio de ${$(prom)})`);
+    }
+  }
+  if (extra.length) {
+    puntos.push({ tono: "neg", titulo: "Gastos fuera de lo habitual", texto: "Por encima de su comportamiento normal: " + extra.slice(0, 3).join("; ") + "." });
+  }
+  const mg = mayor as { descripcion: string; categoria: string; monto: number } | null;
+  if (mg && gasAct > 0 && mg.monto >= gasAct * 0.3 && mg.monto >= 100) {
+    puntos.push({
+      tono: "info",
+      titulo: "Mayor gasto del mes",
+      texto: `${mg.descripcion} (${mg.categoria}) por ${$(mg.monto)}, el ${Math.round((mg.monto / gasAct) * 100)}% de los gastos del mes.`,
+    });
+  }
+
+  // 5) Presupuesto
+  if (presupuesto > 0) {
+    const dp = r2(gasAct - presupuesto);
+    puntos.push({
+      tono: dp > 0 ? "neg" : "pos",
+      titulo: "Presupuesto",
+      texto: dp > 0
+        ? `Los gastos superaron el presupuesto del mes en ${$(dp)} (${$(gasAct)} de ${$(presupuesto)}).`
+        : `Los gastos quedaron ${$(dp)} por debajo del presupuesto (${$(gasAct)} de ${$(presupuesto)}).`,
+    });
+  }
+
+  const resumen = Math.abs(delta) < 0.01
+    ? `El flujo neto del mes (cobros − gastos) fue de ${netoAct < 0 ? "−" : ""}${$(netoAct)}, igual que en ${mesPrev}.`
+    : `El flujo neto del mes (cobros − gastos) fue de ${netoAct < 0 ? "−" : ""}${$(netoAct)}, ${delta > 0 ? "mejor" : "peor"} que ${mesPrev} (${netoPrev < 0 ? "−" : ""}${$(netoPrev)}) por ${$(delta)}.`;
+
+  res.json({
+    periodo: periodoParam,
+    periodo_anterior: prevKey,
+    flujo_neto: netoAct,
+    flujo_neto_anterior: netoPrev,
+    variacion: delta,
+    resumen,
+    puntos,
+  });
+});
+
 // GET /dashboard/segmentacion-deuda
 router.get("/segmentacion-deuda", async (req, res) => {
   if (!req.complejoId) {

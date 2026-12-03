@@ -13,7 +13,7 @@ import KpiCard from "../components/ui/KpiCard";
 import Panel from "../components/ui/Panel";
 import EmptyState from "../components/ui/EmptyState";
 import MonoAmount from "../components/ui/MonoAmount";
-import { getResumenDashboard, getSegmentacionDeuda, getEficienciaCobros, getCobranzaResumen, getProyeccionFlujo, type ResumenDashboard, type SegmentacionDeuda, type EficienciaMes, type CobranzaResumen, type ProyeccionFlujo } from "../api/client";
+import { getResumenDashboard, getSegmentacionDeuda, getEficienciaCobros, getCobranzaResumen, getProyeccionFlujo, getAnalisisFlujo, type AnalisisFlujo, type ResumenDashboard, type SegmentacionDeuda, type EficienciaMes, type CobranzaResumen, type ProyeccionFlujo } from "../api/client";
 import { formatDate, formatCurrency } from "../utils/formatters";
 
 const ESTADO_BADGE: Record<string, string> = {
@@ -32,6 +32,7 @@ export default function Dashboard() {
   const [efi, setEfi] = useState<EficienciaMes[]>([]);
   const [cob, setCob] = useState<CobranzaResumen | null>(null);
   const [proy, setProy] = useState<ProyeccionFlujo | null>(null);
+  const [analisis, setAnalisis] = useState<AnalisisFlujo | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -41,6 +42,8 @@ export default function Dashboard() {
     getEficienciaCobros(13, periodo).then(setEfi).catch(() => {});
     getCobranzaResumen().then(setCob).catch(() => {});
     getProyeccionFlujo(6, periodo).then(setProy).catch(() => {});
+    setAnalisis(null);
+    getAnalisisFlujo(periodo).then(setAnalisis).catch(() => {});
   }, [periodo]);
 
   const k = data?.kpis;
@@ -79,27 +82,21 @@ export default function Dashboard() {
 
       {/* 4 cards KPI */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Cobrado del mes" value={k?.cobrado_mes ?? 0} tone="pagado" icon={<IconCash size={18} />} subValue={k?.esperado_mes} subLabel="Esperado" />
+        <KpiCard label="Cobrado del mes" badge={`${dist?.pagado ?? 0}%`} value={k?.cobrado_mes ?? 0} tone="pagado" icon={<IconCash size={18} />} subValue={k?.esperado_mes} subLabel="Esperado" />
         <KpiCard label="Cobrado acumulado" value={k?.cobrado_acum ?? 0} tone="pagado" icon={<IconCash size={18} />} subValue={k?.esperado_acum} subLabel="Esperado" />
         <KpiCard label="Gastos del mes" value={k?.gastos_mes ?? 0} tone="atrasado" icon={<IconReceipt2 size={18} />} subValue={k?.presupuesto_mes} subLabel="Presupuesto" mode="gasto" href={`/gastos/reporte?periodo=${periodo}`} newTab linkLabel="Ver reporte" />
         <KpiCard label="Gastos del año" value={k?.gastos_anio ?? 0} tone="atrasado" icon={<IconReceipt2 size={18} />} subValue={k?.presupuesto_anio} subLabel="Presupuesto" mode="gasto" href={`/gastos/reporte?periodo=${periodo}&desde=${periodo.slice(0, 4)}-01`} newTab linkLabel="Ver reporte" />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Donut de distribución */}
-        <Panel title="Distribución del mes" className="lg:col-span-3">
-          <div className="flex flex-col items-center gap-4">
-            <Donut dist={dist} />
-            <ul className="w-full space-y-1.5">
-              <LegendRow color="bg-estado-pagado" label="Cobrado" value={`${dist?.pagado ?? 0}%`} />
-              <LegendRow color="bg-estado-pendiente" label="Pendiente" value={`${dist?.pendiente ?? 0}%`} />
-            </ul>
-          </div>
+        {/* Análisis descriptivo del flujo de caja del mes */}
+        <Panel title="Análisis del mes" className="lg:col-span-4">
+          <AnalisisFlujoPanel a={analisis} />
         </Panel>
 
         {/* Eficiencia de cobros */}
         {efi.length > 0 && (
-          <Panel title="Eficiencia de cobros" className="lg:col-span-5">
+          <Panel title="Eficiencia de cobros" className="lg:col-span-4">
             <EficienciaChart data={efi} />
           </Panel>
         )}
@@ -387,15 +384,37 @@ function SemaforoBox({ label, value, tone }: { label: string; value: number; ton
   );
 }
 
-function LegendRow({ color, label, value }: { color: string; label: string; value: string }) {
+// Análisis descriptivo: por qué subió o bajó el flujo de caja frente al mes anterior.
+function AnalisisFlujoPanel({ a }: { a: AnalisisFlujo | null }) {
+  if (!a) return <div className="py-6 text-center text-base text-black/40">Analizando…</div>;
+  const color = { pos: "bg-estado-pagado", neg: "bg-estado-atrasado", info: "bg-black/25" } as const;
+  const sube = a.variacion > 0.01;
+  const baja = a.variacion < -0.01;
   return (
-    <li className="flex items-center justify-between text-base">
-      <span className="flex items-center gap-2 text-black/60">
-        <span className={`h-2.5 w-2.5 rounded-full ${color}`} />
-        {label}
-      </span>
-      <span className="font-mono tabular-nums text-black/45">{value}</span>
-    </li>
+    <div className="space-y-3">
+      <div className="flex items-start gap-2">
+        <span
+          className={`mt-0.5 rounded-full px-2 py-0.5 font-mono text-etiqueta font-semibold ${
+            sube ? "bg-estado-pagado/12 text-estado-pagado" : baja ? "bg-estado-atrasado/12 text-estado-atrasado" : "bg-black/5 text-black/50"
+          }`}
+        >
+          {sube ? "▲ " : baja ? "▼ " : ""}
+          {formatCurrency(Math.abs(a.variacion))}
+        </span>
+        <p className="text-base leading-snug text-black/70">{a.resumen}</p>
+      </div>
+      <ul className="space-y-2">
+        {a.puntos.map((p, i) => (
+          <li key={i} className="flex gap-2">
+            <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${color[p.tono]}`} />
+            <p className="text-base leading-snug text-black/60">
+              <span className="font-semibold text-ink">{p.titulo}. </span>
+              {p.texto}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -536,46 +555,6 @@ function EficienciaChart({ data }: { data: EficienciaMes[] }) {
         <span className="flex items-center gap-1">
           <span className="inline-block h-0.5 w-3 rounded bg-sidebar" /> Eficiencia
         </span>
-      </div>
-    </div>
-  );
-}
-
-// Donut SVG con proporciones reales. r=15.915 => circunferencia ≈ 100,
-// así los porcentajes se usan directo como stroke-dasharray.
-function Donut({ dist }: { dist?: ResumenDashboard["distribucion"] }) {
-  const pagado = dist?.pagado ?? 0;
-  const pendiente = dist?.pendiente ?? 0;
-  const hayDatos = pagado + pendiente > 0;
-
-  const seg = (valor: number, offset: number, cls: string) => (
-    <circle
-      cx="18"
-      cy="18"
-      r="15.915"
-      fill="none"
-      className={cls}
-      stroke="currentColor"
-      strokeWidth="3.5"
-      strokeDasharray={`${valor} ${100 - valor}`}
-      strokeDashoffset={offset}
-    />
-  );
-
-  return (
-    <div className="relative h-32 w-32">
-      <svg viewBox="0 0 36 36" className="h-32 w-32 -rotate-90">
-        <circle cx="18" cy="18" r="15.915" fill="none" stroke="#e6e8ec" strokeWidth="3.5" />
-        {hayDatos && (
-          <>
-            {seg(pagado, 0, "text-estado-pagado")}
-            {seg(pendiente, -pagado, "text-estado-pendiente")}
-          </>
-        )}
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-mono text-lg font-semibold text-ink">{pagado}%</span>
-        <span className="text-etiqueta uppercase tracking-wide text-black/40">cobrado</span>
       </div>
     </div>
   );

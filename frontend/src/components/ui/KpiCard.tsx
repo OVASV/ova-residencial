@@ -24,7 +24,10 @@ export default function KpiCard({
   href,
   linkLabel = "Ver detalle",
   newTab = false,
+  badge,
 }: {
+  /** Texto breve junto al valor principal (p. ej. "78%"). */
+  badge?: string;
   label: string;
   value: number;
   tone?: Tone;
@@ -63,7 +66,12 @@ export default function KpiCard({
         <span className="text-etiqueta uppercase tracking-wide text-black/45">{label}</span>
         {icon && <span className="text-black/25">{icon}</span>}
       </div>
-      <MonoAmount value={value} className={`text-lg font-semibold ${TONE[tone]}`} />
+      <div className="flex items-baseline gap-2">
+        <MonoAmount value={value} className={`text-lg font-semibold ${TONE[tone]}`} />
+        {badge && (
+          <span className={`rounded-full bg-black/5 px-1.5 py-0.5 font-mono text-etiqueta font-semibold ${TONE[tone]}`}>{badge}</span>
+        )}
+      </div>
       {subValue !== undefined && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-etiqueta text-black/40">
           <span>{subLabel ?? "Esperado"}: <MonoAmount value={subValue} className="font-mono" /></span>

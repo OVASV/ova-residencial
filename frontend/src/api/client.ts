@@ -621,6 +621,18 @@ export interface ResumenDashboard {
 export const getResumenDashboard = (periodo?: string) =>
   apiGet<ResumenDashboard>(`/dashboard/resumen${periodo ? `?periodo=${periodo}` : ""}`);
 
+export interface AnalisisFlujo {
+  periodo: string;
+  periodo_anterior: string;
+  flujo_neto: number;
+  flujo_neto_anterior: number;
+  variacion: number;
+  resumen: string;
+  puntos: { tono: "pos" | "neg" | "info"; titulo: string; texto: string }[];
+}
+export const getAnalisisFlujo = (periodo?: string) =>
+  apiGet<AnalisisFlujo>(`/dashboard/analisis${periodo ? `?periodo=${periodo}` : ""}`);
+
 export interface EficienciaMes {
   periodo: string;
   esperado: number;
